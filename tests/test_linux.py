@@ -174,6 +174,26 @@ class LinuxTests(unittest.TestCase):
             self.assertEqual(self.store.status()["failure"], "timeout")
             self.assertFalse(self.invoke(HookEvent.STOP)["continue"])
 
+    def test_monitor_reconciles_orphan_after_reader_lease_is_free(self):
+        managed = Mock()
+        managed.live_store.return_value = self.store
+        def interrupted(_):
+            raise RuntimeError("synthetic interruption")
+        self.store.reader = interrupted
+        self.assertIs(self.store.refresh().decision.failure, Failure.ORPHANED_REFRESH)
+        reader = Mock(side_effect=self.sample)
+        self.store.reader = reader
+        reader.lease_is_free.return_value = False
+        with patch("codex_quota_guard.service.desktop_sender"):
+            self.assertIsNone(poll(managed))
+            reader.assert_not_called()
+            self.assertTrue(self.store.status()["refresh_in_progress"])
+            reader.lease_is_free.return_value = True
+            self.assertEqual(poll(managed), 101)
+            reader.assert_called_once_with(None)
+            self.assertEqual(self.store.status()["state"], "ready")
+            self.assertIsNone(self.store.status()["security_failure"])
+
     def test_hook_review_notice_retries_and_deduplicates(self):
         managed = Mock()
         managed.native_hook_status.return_value = {"native_trust": "pending", "native_trust_pending": ["Stop"]}

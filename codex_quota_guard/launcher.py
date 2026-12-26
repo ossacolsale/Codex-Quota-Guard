@@ -419,7 +419,7 @@ class BoundReader:
     exchange_timeout: float = EXCHANGE_TIMEOUT
 
     def lease_is_free(self) -> bool:
-        """Probe the inherited reader lease during explicit orphan recovery."""
+        """Probe the existing inherited reader lease before orphan recovery."""
         with self.profile.open_verified() as profile, _reader_lease(profile, create=False):
             return True
 

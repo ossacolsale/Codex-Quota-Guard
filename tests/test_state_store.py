@@ -131,6 +131,102 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(self.disk()["pending"])
         self.assertEqual(self.read_count, 1)
 
+    def test_monitor_recovers_durable_marker_after_process_death(self):
+        child = subprocess.run([sys.executable, "-m", "tests.test_state_store", str(self.directory), "crash"],
+                               timeout=10)
+        self.assertEqual(child.returncode, 91)
+        self.assertTrue(self.disk()["pending"])
+        self.assertIsNone(self.disk()["security_failure"])
+        self.assertFalse(self.store.refresh(reconcile_orphan=lambda: False).decision.allows_operation)
+        self.assertTrue(self.store.refresh(reconcile_orphan=lambda: child.returncode == 91).decision.allows_operation)
+        self.assertEqual(self.read_count, 1)
+        self.assertFalse(self.disk()["pending"])
+
+    def _orphan(self):
+        def interrupted(_):
+            raise RuntimeError("synthetic interrupted reader")
+        self.assertIs(self.new_store(provider=interrupted).refresh().decision.failure, Failure.ORPHANED_REFRESH)
+        self.assertTrue(self.disk()["pending"])
+
+    def test_monitor_recovers_only_after_verified_lease_and_fresh_sample(self):
+        self.store.refresh()
+        self._orphan()
+        self.clock.advance(110)
+        self.assertIs(self.store.refresh().decision.failure, Failure.ORPHANED_REFRESH)
+        for probe in (lambda: False, lambda: 1):
+            self.assertIs(self.store.refresh(reconcile_orphan=probe).decision.failure, Failure.ORPHANED_REFRESH)
+        def unavailable():
+            raise OSError("synthetic lease error")
+        self.assertIs(self.store.refresh(reconcile_orphan=unavailable).decision.failure, Failure.ORPHANED_REFRESH)
+        self.assertEqual(self.read_count, 1)
+        self.assertFalse(self.store.check(MODEL).decision.allows_operation)
+        self.percent = (0, 15)
+        result = self.store.refresh(reconcile_orphan=lambda: True)
+        self.assertTrue(result.decision.allows_operation)
+        self.assertEqual(self.read_count, 2)
+        status = self.store.status()
+        self.assertEqual((status["state"], status["freshness"], status["security_failure"]), ("ready", "fresh", None))
+        self.assertFalse(self.disk()["pending"])
+
+    def test_monitor_retries_orphan_without_grace_and_preserves_quota_denial(self):
+        self.store.refresh()
+        self.store.configure_admission(grace_seconds=120)
+        self._orphan()
+        failure = self.new_store(provider=lambda _: Failure.TIMEOUT).refresh(reconcile_orphan=lambda: True)
+        self.assertIs(failure.decision.failure, Failure.TIMEOUT)
+        self.assertFalse(failure.decision.allows_operation)
+        self.assertTrue(self.disk()["pending"])
+        self.assertIsNone(self.disk()["cached"])
+        self.assertEqual(self.disk()["security_failure"], "orphaned_refresh")
+        self.percent = (95, 10)
+        result = self.store.refresh(reconcile_orphan=lambda: True)
+        self.assertIs(result.decision.state, State.SUSPENDED)
+        self.assertFalse(result.decision.allows_operation)
+        self.assertFalse(self.disk()["pending"])
+        self.assertIsNone(self.disk()["security_failure"])
+        self.assertIsNone(self.disk()["override"])
+        self.percent = (0, 15)
+        self.assertTrue(self.store.refresh().decision.allows_operation)
+
+    def test_orphan_recovery_never_clears_another_security_failure(self):
+        self._orphan()
+        result = self.new_store(provider=lambda _: Failure.BINDING_MISMATCH).refresh(reconcile_orphan=lambda: True)
+        self.assertFalse(result.decision.allows_operation)
+        self.assertEqual(self.disk()["security_failure"], "binding_mismatch")
+        self.assertFalse(self.store.refresh(reconcile_orphan=lambda: True).decision.allows_operation)
+        # A further interruption cannot convert the earlier account security
+        # hold into an automatically recoverable orphan.
+        self._orphan()
+        probes = []
+        self.assertFalse(self.store.refresh(reconcile_orphan=lambda: probes.append(True) or True).decision.allows_operation)
+        self.assertEqual(probes, [])
+        self.assertEqual(self.disk()["security_failure"], "binding_mismatch")
+
+    def test_orphan_recovery_never_reconciles_an_unverified_cleanup(self):
+        self._orphan()
+        result = self.new_store(provider=lambda _: Failure.CLEANUP).refresh(reconcile_orphan=lambda: True)
+        self.assertFalse(result.decision.allows_operation)
+        self.assertTrue(self.disk()["pending"])
+        self.assertEqual(self.disk()["security_failure"], "cleanup_error")
+        probes = []
+        self.assertFalse(self.store.refresh(reconcile_orphan=lambda: probes.append(True) or True).decision.allows_operation)
+        self.assertEqual(probes, [])
+
+    def test_orphan_recovery_rejects_stale_sample_and_maintenance(self):
+        self._orphan()
+        self.clock.advance(110)
+        stale = normalize_quota(quota_result(sampled_at=NOW), BINDING, NOW)
+        result = self.new_store(provider=lambda _: stale).refresh(reconcile_orphan=lambda: True)
+        self.assertFalse(result.decision.allows_operation)
+        self.assertTrue(self.disk()["pending"])
+        self.assertIsNone(self.disk()["cached"])
+        record = self.disk()
+        record["state"] = "maintenance"
+        (self.directory / "state.json").write_text(json.dumps(record))
+        probes = []
+        self.assertFalse(self.store.refresh(reconcile_orphan=lambda: probes.append(True) or True).decision.allows_operation)
+        self.assertEqual(probes, [])
+
     def test_cache_hit_skips_reader_and_publication_then_refreshes_at_deadline(self):
         self.assertTrue(self.store.check(MODEL).decision.allows_operation)
         inode = (self.directory / "state.json").stat().st_ino

@@ -86,7 +86,7 @@ class StateStore:
     """A trusted caller supplies the authorized private directory and synthetic reader.
 
     The reader owns its deadline and child cleanup. A cleanup failure or an exception
-    leaves the durable in-progress marker for explicit reconciliation.
+    leaves a durable in-progress marker; only verified reconciliation can recover it.
     """
 
     def __init__(
@@ -404,15 +404,40 @@ class StateStore:
                 raise UnsafeStore("Reconcile the unfinished reader before changing thresholds")
             files.publish(replace(record, cached=None, override=None, failed_at=None).encode(updated.generation, files.lock_id))
 
-    def refresh(self, model: str | None = None) -> Outcome:
-        """Take a fresh sample and restore admission when quota permits it."""
+    def refresh(self, model: str | None = None, *,
+                reconcile_orphan: Callable[[], bool] | None = None) -> Outcome:
+        """Take a fresh sample; only the trusted monitor may reconcile an orphan.
+
+        The state lock serializes the lease probe and the new read with every
+        other Guard reader. Manual refresh and hooks retain their denial behavior.
+        """
         try:
             with locked(self.directory, self.lock_timeout) as files:
                 record = self._current(files)
-                if record.pending:
-                    return _denied(Failure.ORPHANED_REFRESH, record.state)
                 _, policy = self._admission(files)
-                record, decision, now = self._refresh(files, record, self.clock(), policy=policy)
+                orphan_recovery = record.pending
+                if orphan_recovery:
+                    if (reconcile_orphan is None or record.state is State.MAINTENANCE
+                            or record.security_failure not in (None, Failure.ORPHANED_REFRESH)
+                            or (record.failure in SECURITY_FAILURES
+                                and record.failure is not Failure.ORPHANED_REFRESH)):
+                        return _denied(Failure.ORPHANED_REFRESH, record.state)
+                    try:
+                        reconciled = reconcile_orphan() is True
+                    except Exception:
+                        reconciled = False
+                    if not reconciled:
+                        return _denied(Failure.ORPHANED_REFRESH, record.state)
+                    # Keep the durable marker and orphan hold until the new
+                    # account-bound read is validated. Never recover an override
+                    # or apply grace to the abandoned observation.
+                    record = replace(record, state=(State.SUSPENDED if record.state is State.SUSPENDED
+                                                    else State.HELD),
+                                     cached=None, override=None, failed_at=None, failure=None,
+                                     security_failure=Failure.ORPHANED_REFRESH)
+                record, decision, now = self._refresh(
+                    files, record, self.clock(), policy=policy, orphan_recovery=orphan_recovery,
+                )
                 return self._finish(files, record, decision, now, publish=True)
         except BusyStore:
             return _denied(Failure.STORE_BUSY)
@@ -520,7 +545,7 @@ class StateStore:
             return _denied(Failure.UNSAFE_STATE)
 
     def _refresh(self, files: LockedFiles, record: Record, start: Stamp,
-                 requested_at=None, *, policy=Admission()):
+                 requested_at=None, *, policy=Admission(), orphan_recovery=False):
         self._publish(files, replace(record, pending=True))
         try:
             reading = self.reader(None)
@@ -546,6 +571,15 @@ class StateStore:
             return replace(record, pending=True, cached=None, failed_at=None), _denied(Failure.ORPHANED_REFRESH, record.state).decision, now
 
         ttl = self._fresh_ttl(cached, now)
+        if orphan_recovery:
+            if cached is not None and ttl is not None:
+                # The verified lease and fresh bound reading resolve exactly the
+                # orphan hold, even if the quota itself is still exhausted.
+                record = replace(record, security_failure=None)
+            elif isinstance(reading, Failure) and reading in SECURITY_FAILURES and reading is not Failure.ORPHANED_REFRESH:
+                # Never hide a newly discovered integrity/account/cleanup failure
+                # behind the earlier recoverable orphan marker.
+                record = replace(record, security_failure=reading)
         if cached is not None and ttl is None:
             decision = Decision(record.state if record.state in _LATCHED else State.HELD,
                                 Observation.STALE, failure=Failure.STALE)
@@ -558,7 +592,9 @@ class StateStore:
         else:
             previous = record.cached.snapshot if record.cached and now.follows(record.cached.start) else None
             decision = self._evaluate(reading, record, now, ttl or 1, previous)
-        pending = reading in (Failure.CLEANUP, Failure.ORPHANED_REFRESH)
+        pending = (reading in (Failure.CLEANUP, Failure.ORPHANED_REFRESH)
+                   or (orphan_recovery and cached is None
+                       and record.security_failure is Failure.ORPHANED_REFRESH))
         return replace(record, pending=pending, cached=cached, failed_at=None), decision, now
 
     def _finish(

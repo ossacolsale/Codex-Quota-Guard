@@ -186,7 +186,7 @@ class Service:
 
 def poll(managed):
     store = managed.live_store()
-    outcome = store.refresh()
+    outcome = store.refresh(reconcile_orphan=lambda: store.reader.lease_is_free())
     if outcome.decision.observation.value == "grace":
         return 5
     if outcome.decision.failure in TRANSIENT_FAILURES:

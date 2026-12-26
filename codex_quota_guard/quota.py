@@ -38,7 +38,8 @@ class Failure(Enum):
 
 
 # A later successful bound observation is sufficient for ordinary read failures.
-# These failures require explicit recovery after the security condition is resolved.
+# Security failures require explicit recovery, except a monitor-reconciled orphan
+# with independently verified cleanup and a new valid bound observation.
 SECURITY_FAILURES = frozenset({
     Failure.BINDING_MISMATCH, Failure.UNSAFE_STATE, Failure.CLEANUP, Failure.ORPHANED_REFRESH,
 })

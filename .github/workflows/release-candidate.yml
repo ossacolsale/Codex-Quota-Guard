@@ -54,14 +54,22 @@ jobs:
 
           tag=v0.6.4-rc.1
           endpoint="repos/$GH_REPO/git/ref/tags/$tag"
-          tag_sha=$(gh api "$endpoint" --jq '.object.sha' 2>/dev/null || true)
+          # List matching refs: an absent exact tag is an empty result, not a
+          # failing GET whose error body might be mistaken for an existing SHA.
+          tag_sha=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
+            --jq '.[] | select(.ref == "refs/tags/v0.6.4-rc.1") | .object.sha')
           if [[ -z "$tag_sha" ]]; then
+            echo "Creating the authorized tag $tag at $REVISION."
             gh api --method POST "repos/$GH_REPO/git/refs" \
               -f ref="refs/tags/$tag" -f sha="$REVISION" >/dev/null
-          else
-            [[ "$tag_sha" == "$REVISION" ]]
+          elif [[ "$tag_sha" != "$REVISION" ]]; then
+            echo "::error::Existing tag $tag points to a different revision."
+            exit 1
           fi
-          [[ $(gh api "$endpoint" --jq '.object.sha') == "$REVISION" ]]
+          if [[ $(gh api "$endpoint" --jq '.object.sha') != "$REVISION" ]]; then
+            echo "::error::Could not verify the release tag."
+            exit 1
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite it."
             exit 1

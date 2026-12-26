@@ -1,0 +1,72 @@
+name: CQG publish candidate
+
+on:
+  workflow_run:
+    workflows: ["CQG CI"]
+    types: [completed]
+    branches: [main]
+
+# Unlike pull-request CI, only this isolated, explicitly authorized publisher
+# can write a release. It never checks out or executes repository/asset code.
+permissions: {}
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.repository == 'ossacolsale/Codex-Quota-Guard' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish explicitly authorized Linux RC from the successful CI run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
+          REVISION: ${{ github.event.workflow_run.head_sha }}
+          EXPECTED_PACKAGE_SHA256: e3b39c57e1e71b237ed44a5673dcd252c4602abc7a823880bd1bf4a9575d7bc6
+        run: |
+          set -euo pipefail
+          [[ "$CI_RUN" =~ ^[0-9]+$ && "$REVISION" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GH_REPO" == "ossacolsale/Codex-Quota-Guard" ]]
+          message=$(gh api "repos/$GH_REPO/git/commits/$REVISION" --jq '.message')
+          if [[ "$message" != "Prepare CQG 0.6.4 RC1 release" ]]; then
+            echo "No release authorized for this commit."
+            exit 0
+          fi
+          [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha') == "$REVISION" ]]
+
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          gh run download "$CI_RUN" --name cqg-linux-candidate --dir "$work"
+          cd "$work"
+          archive=cqg-0.6.4-linux-x86_64.zip
+          [[ -f "$archive" && ! -L "$archive" && -f SHA256SUMS && ! -L SHA256SUMS ]]
+          printf '%s  %s\n' "$EXPECTED_PACKAGE_SHA256" "$archive" | cmp - SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+          tag=v0.6.4-rc.1
+          endpoint="repos/$GH_REPO/git/ref/tags/$tag"
+          tag_sha=$(gh api "$endpoint" --jq '.object.sha' 2>/dev/null || true)
+          if [[ -z "$tag_sha" ]]; then
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$tag" -f sha="$REVISION" >/dev/null
+          else
+            [[ "$tag_sha" == "$REVISION" ]]
+          fi
+          [[ $(gh api "$endpoint" --jq '.object.sha') == "$REVISION" ]]
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$tag" "$archive" SHA256SUMS \
+            --verify-tag --prerelease --latest=false \
+            --title "CQG 0.6.4 RC1 - Linux x86-64" \
+            --notes "First public Linux release candidate. Verified orphaned-refresh recovery, portable local installation and reproducible source-only packaging. Offline Linux and portable Windows CI passed. Native Windows enforcement and a new-host authenticated installation are not yet qualified. Review the trusted source, checksum and installation requirements before installing. CQG never resumes a task automatically."

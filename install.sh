@@ -3,9 +3,9 @@
 set -euo pipefail
 export PATH=/usr/bin:/bin
 umask 077
-revision=e8be4bca89799e2ffc1949a2d537ff591157c795
-bundle=5a0b7d3c0f0cd9dfafcf633c80eb7faf04884e0cd6b1f0b4e50f573acc42b722
-source_pin=1cc0b342e67bf630691c1d1855b94a35b2a30e7914c3affda91fc08511cb76f4
+revision=ed96d9e5e92e305c58aa33c3ea86452750b181c7
+bundle=210cc86e3578eaae0e6dacb41db0d2c5bb2d543dc70987fb28b63aa0aeaa3092
+source_pin=509b721625973f7fa927a4ca00d787aeb98dc870ca385282dff2b419249d0007
 usage() {
     echo 'Usage: bash install.sh [--plan] [--python-sha256 SHA256 --reader-profile ABS_PATH --vsix ABS_PATH]'
 }

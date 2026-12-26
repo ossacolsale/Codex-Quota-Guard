@@ -4,7 +4,7 @@ Use a non-root account on x86-64 Linux with system Python 3.11 or later and a qu
 
 ## Linux enforcement
 
-Version 0.6.3 is a corrective local Linux release candidate for the existing paired installation. Run the following in a terminal in a reviewed checkout, with Codex and VS Code idle and closed. Use the same non-root Linux user. No VS Code process, installation or registry is required by the monitor.
+Version 0.6.4 is the first public Linux release candidate, including the installation portability and monitor recovery improvements. Run the following in a terminal in a reviewed checkout, with Codex and VS Code idle and closed. Use the same non-root Linux user. No VS Code process, installation or registry is required by the monitor.
 
 ```bash
 bash install.sh
@@ -49,7 +49,9 @@ After a temporary timeout, I/O failure or reader contention with confirmed clean
 
 Missing or malformed data, ambiguous or contradictory new quota evidence, authentication and security errors, a known suspension, changed clocks, an elapsed reset or a sample near the thresholds prevent tolerance. A malformed or incompatible hook input denies that event and revokes an override without replacing the shared account observation. Status shows the suspension cause, security hold, originating technical failure, and model incompatibility in the per-event hook responses. Operator settings are stored under the quota lock in a private account-bound admission record.
 
-Binding mismatch, unsafe state, unconfirmed reader cleanup and orphaned refresh require explicit recovery. Correct the cause and run `cqg resume`. This requires a newly validated safe observation when blocked, and independent lease reconciliation if a reader may have survived. Resume cancels the override on a completed recovery read. No recovery path dispatches model requests or restarts work.
+Binding mismatch, unsafe state, and explicitly unconfirmed reader cleanup require manual recovery. Correct the cause and run `cqg resume`. This requires a newly validated safe observation when blocked, and independent lease reconciliation if a reader may have survived.
+
+An isolated `orphaned_refresh` (an interrupted or abandoned quota read) is automatically reconciled by the login monitor. While holding the same quota-state lock, the monitor verifies the existing inherited reader lease is free, discards the abandoned sample and any override, and obtains a new validated account-bound sample. Until that succeeds, admission stays denied; temporary read failures retry with bounded polling and no grace. A missing, busy or unsafe lease, maintenance mode, or other security failure cannot authorize automatic recovery. A newly discovered account, integrity or cleanup failure remains latched for manual review. A valid sample at or above the suspension threshold still blocks operations; a later fresh safe sample restores admission normally. Neither the monitor nor `cqg resume` dispatches model requests, restarts a stopped task or terminates an unrelated process. Manual `cqg resume` remains available for immediate verified recovery.
 
 ### Hook review alerts
 
@@ -81,7 +83,7 @@ The ten event projections were compared with the native [0.176.0-alpha.10 schema
 
 The earlier 0.6.x verification records below refer to the private development history, preserved separately. The current installer and packaging workflow use only the immutable source commit in this repository.
 
-0.6.4 prepares a host-independent Linux source-only release. The pinned source ZIP and Guard archive are reproducible from the reviewed Git commit; the CI workflow runs synthetic Linux tests and an extracted-package read-only preview, and Windows runs only portable quota and packaging tests. Neither CI job authenticates to Codex or installs live hooks. New-host enrollment and native hook behavior need a separate real-client test before stable publication. See [release preparation](PUBLICATION.md).
+0.6.4 prepares a host-independent Linux source-only release and adds synthetic regression tests for monitor-driven recovery of interrupted quota reads. The pinned source ZIP and Guard archive are reproducible from the reviewed Git commit; the CI workflow runs synthetic Linux tests and an extracted-package read-only preview, and Windows runs only portable quota and packaging tests. Neither CI job authenticates to Codex or installs live hooks. New-host enrollment and native hook behavior need a separate real-client test before stable publication. See [release preparation](PUBLICATION.md).
 
 The 0.6.3 installer pins source commit `9cd0e0c21468b60f536d52d21369043913cc3192` and Guard archive SHA-256 `34bac4daae13d6093dedd0ee378beca64b9b52ffc53b49500aa3d6c1b756c660`. Building from the committed Git tree reproduced the local archive byte for byte. On 2026-12-20, 138 targeted offline regression tests passed using `python3 -m unittest tests.test_app_server tests.test_quota_engine tests.test_state_store tests.test_hooks tests.test_linux tests.test_management`. The tests cover model-independent account RPCs, model changes and separate or ambiguous buckets, mixed-model multiprocess access, transient timeout and lock contention, bounded tolerance and recovery, quota and security denials, corrupt admission files, and replay of an upgrade from the 0.6.2 ownership receipt and state schema. The pinned `bash install.sh --plan` also succeeded on the existing installation and reported that an update was available without modifying files. The interpreter, native runtime and dependency inventory are unchanged. This evidence uses synthetic quota readings and does not establish live Astra inference, authenticated polling latency or delivery of the revised native hooks. Review the new native declarations on upgrade.
 

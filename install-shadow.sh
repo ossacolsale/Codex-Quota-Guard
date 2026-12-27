@@ -16,12 +16,14 @@ managed="$HOME/.local/state/cqg-shadow"
 editor="$HOME/.codex"
 reader=""
 staged=false
+guided=false
 hooks=false
 local_vsix=""
 while (( $# )); do
     case $1 in
         --hooks) hooks=true; shift ;;
         --staged) staged=true; shift ;;
+        --guided-login) guided=true; shift ;;
         --reader-profile|--vsix)
             if (( $# < 2 )) || [[ $2 != /* ]]; then
                 printf 'Serve un percorso assoluto dopo %s.\n' "$1" >&2
@@ -33,6 +35,10 @@ while (( $# )); do
         *) break ;;
     esac
 done
+if "$guided" && { ! "$staged" || "$hooks" || [[ ! -t 0 ]]; }; then
+    echo 'Guided login requires the reviewed staged installer and an interactive terminal.' >&2
+    exit 2
+fi
 vsix=${4:-$local_vsix}
 launcher="$HOME/.local/bin/cqg"
 plan=false
@@ -281,12 +287,23 @@ enroll=(enroll --reader-profile "$reader")
 if "$hooks"; then enroll+=(--editor-profile "$editor"); else enroll+=(--standalone); fi
 
 if [[ ! -e $managed/cqg-deployment.json ]]; then
+    if "$guided"; then
+        /usr/bin/python3 -I -S -B -c '
+import runpy, sys
+sys.path.insert(0, sys.argv.pop(1))
+runpy.run_module("experiments.phase5.setup_wizard", run_name="__main__")
+' "$managed/source" login "$managed" "$reader"
+    fi
     preview=$("${cqg[@]}" "${enroll[@]}")
     printf '%s\n' "$preview"
     generation=$(fingerprint release_generation <<<"$preview")
     printf '%s\n' 'Verifica che il lettore usi l’account e il workspace di fatturazione da monitorare.'
-    read -r -p 'Scrivi ASSOCIA per autorizzare una lettura delle quote e il salvataggio locale dell’associazione: ' answer
-    [[ $answer == ASSOCIA ]] || exit 1
+    if "$guided"; then
+        read -r -p 'Type PAIR (or ASSOCIA) to authorize the quota read, local pairing and terminal observer: ' answer
+    else
+        read -r -p 'Scrivi ASSOCIA per autorizzare una lettura delle quote e il salvataggio locale dell’associazione: ' answer
+    fi
+    [[ $answer == ASSOCIA || ( $guided == true && $answer == PAIR ) ]] || exit 1
     "${cqg[@]}" "${enroll[@]}" --confirm-pairing --reviewed-release "$generation"
 fi
 
@@ -296,6 +313,10 @@ approval=$(fingerprint approval <<<"$preview")
 if "$hooks"; then
     printf '%s\n' 'Se hooks.json esiste, la procedura ne conserva una copia privata. Conferma solo dopo aver verificato che il file non contenga credenziali.'
     read -r -p 'Scrivi INSTALLA SHADOW per approvare queste sole dichiarazioni in hooks.json: ' answer
+elif "$guided"; then
+    # The wizard already obtained explicit consent to prepare the standalone
+    # local observer; pairing was separately confirmed above. No hooks here.
+    answer='INSTALLA SHADOW'
 else
     read -r -p 'Scrivi INSTALLA SHADOW per attivare il lettore da terminale: ' answer
 fi

@@ -50,7 +50,7 @@ def install(root, launcher, bundle, pins, revision, *, plan):
         print("Chiudi Codex e VS Code. Conferma l'account e lo spazio di fatturazione associati,")
         print("la lettura periodica delle quote e della fiducia locale degli hook,")
         print("e il backup privato di hooks.json privo di credenziali.")
-        if not sys.stdin.isatty() or input("Scrivi ATTIVA per procedere: ").strip() != "ATTIVA":
+        if not sys.stdin.isatty() or input("Type ACTIVATE (or ATTIVA) to proceed: ").strip() not in ("ACTIVATE", "ATTIVA"):
             raise UnsafeStore("Installazione annullata")
         return True
 

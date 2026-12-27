@@ -3,11 +3,12 @@
 set -euo pipefail
 export PATH=/usr/bin:/bin
 umask 077
-revision=ed96d9e5e92e305c58aa33c3ea86452750b181c7
-bundle=210cc86e3578eaae0e6dacb41db0d2c5bb2d543dc70987fb28b63aa0aeaa3092
-source_pin=509b721625973f7fa927a4ca00d787aeb98dc870ca385282dff2b419249d0007
+revision=ceaf16f1db83a5dd2f2778e438f7bf6875757a90
+bundle=3294203acc19cdc8397f1a46749de8112c334dca08de1e56b90c40c310c101af
+source_pin=5aabe87b098e3df62ded4e8eab53c13324fb68de85d76ff6a36f2998e2259b00
 usage() {
-    echo 'Usage: bash install.sh [--plan] [--python-sha256 SHA256 --reader-profile ABS_PATH --vsix ABS_PATH]'
+    echo 'Usage: bash install.sh [--plan] [--python-sha256 SHA256] [--reader-profile ABS_PATH] [--vsix ABS_PATH]'
+    echo 'Run without arguments for guided installation or an update. --plan is read-only.'
 }
 action=install
 reader=""
@@ -49,7 +50,18 @@ trap 'rm -rf -- "$stage"' EXIT
 if [[ -f source.zip && ! -L source.zip ]]; then
     cp -- source.zip "$stage/source.zip"
 else
-    /usr/bin/python3 -I -S tools/build_release.py source --revision "$revision" --output "$stage/source.zip"
+    if [[ ! -d .git && ! -f .git ]]; then
+        echo 'Use the tested Linux release ZIP (not the automatic GitHub source archive) or a reviewed Git checkout.' >&2
+        exit 1
+    fi
+    # A shallow release checkout may not contain the pinned ancestor. The
+    # current committed source must reproduce the exact independent source pin.
+    if git cat-file -e "$revision^{tree}" 2>/dev/null; then
+        source_revision=$revision
+    else
+        source_revision=$(git rev-parse --verify HEAD)
+    fi
+    /usr/bin/python3 -I -S tools/build_release.py source --revision "$source_revision" --output "$stage/source.zip"
 fi
 if [[ $(sha256sum "$stage/source.zip") != "$source_pin  $stage/source.zip" ]]; then
     echo 'Reviewed source archive SHA-256 mismatch.' >&2
@@ -57,22 +69,12 @@ if [[ $(sha256sum "$stage/source.zip") != "$source_pin  $stage/source.zip" ]]; t
 fi
 /usr/bin/python3 -I -S -m zipfile -e "$stage/source.zip" "$stage"
 if [[ ! -e $root/control && ! -L $root/control ]]; then
-    if [[ $action == --plan ]]; then
-        echo 'Fresh Linux installation: reviewed source verified. No changes made.'
-        echo 'Prepare an independently reviewed Python SHA-256, dedicated reader profile and verified VSIX.'
-        usage
-        exit 0
-    fi
-    if [[ -z $reader || -z $vsix || -z $python_pin ]]; then
-        usage >&2
-        exit 2
-    fi
-    python_pin=$(/usr/bin/python3 -I -S -B -c '
+    /usr/bin/python3 -I -S -B -c '
 import runpy, sys
-sys.path.insert(0, sys.argv.pop(1))
-runpy.run_module("experiments.phase5.host_release", run_name="__main__")
-' "$stage" "$root" "$python_pin")
-    bash "$stage/install-shadow.sh" --staged --reader-profile "$reader" --vsix "$vsix" "$revision" "$bundle" "$python_pin"
+sys.path.insert(0, sys.argv[1])
+runpy.run_module("experiments.phase5.setup_wizard", run_name="__main__")
+' "$stage" "$PWD" "$revision" "$bundle" "$action" "$python_pin" "$reader" "$vsix"
+    exit
 else
     if [[ -n $reader || -n $vsix ]]; then
         echo 'Existing deployments keep their approved profiles and runtime.' >&2

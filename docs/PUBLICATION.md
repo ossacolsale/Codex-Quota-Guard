@@ -1,14 +1,14 @@
-# Release preparation — 0.6.4
+# Release preparation — 0.6.5
 
 ## Scope
 
-- Linux x86-64, Python 3.11+, systemd user manager, reviewed Codex runtime and signed VSIX. The installer uses a host-specific independently verified interpreter digest for initial enrollment, or the prior deployment's approved digest for updates.
+- Linux x86-64, Python 3.11+, systemd user manager, reviewed Codex runtime and signed VSIX. The installer derives a host-specific independently expected interpreter digest from verified local package evidence where supported, or accepts an explicitly reviewed digest; updates reuse the prior deployment's approved digest. The guided wizard does not download binaries.
 - Builds contain tracked source and documentation, not a Python interpreter, VSIX, native runtime, user configuration, account material, or Git history. There are no downloads or automatic updates in the installer.
 - Native Windows support requires a future security-preserving port of Linux file descriptor, locking, process, clock and desktop/service mechanisms. The Windows job tests only the portable quota decision logic and build reproducibility; it produces no Windows installer.
 
 ## Reproduce the candidate
 
-From the exact reviewed release commit with the pinned source commit present in local Git:
+From the exact reviewed release commit with the pinned source commit present in local Git (the installer also supports a shallow checkout with identical committed source):
 
 ```bash
 python3 -m unittest discover
@@ -20,7 +20,7 @@ Compare the resulting ZIP digest with independently reviewed release evidence. E
 
 The CI workflow uses GitHub-hosted runners and GitHub-maintained checkout and upload actions pinned to immutable verified commits. Checkout credentials are not persisted; the CI token is read-only. Only the generated Linux ZIP and checksum are uploaded as a short-lived workflow artifact after the Linux checks succeed. No authenticated quota reads are part of CI.
 
-The separately privileged **CQG publish candidate** workflow is authorized only for the explicit 0.6.4 RC1 release commit message on a successful main-branch push in this repository. It requires the complete CI workflow to succeed (both Linux and Windows), validates the exact main commit and the candidate checksum, downloads only the named Linux artifact from that run, and publishes the commit-pinned prerelease `v0.6.4-rc.1` with its checksum. It does not check out or execute artifact contents; it has only Actions read and contents write permissions. Untrusted PRs, unrelated pushes and stale main revisions cannot trigger publication. An existing tag pointing elsewhere or existing release is never overwritten.
+The separately privileged **CQG publish candidate** workflow is authorized only for the explicit 0.6.5 RC1 release commit message on a successful main-branch push in this repository. It requires the complete CI workflow to succeed (both Linux and Windows), validates the exact main commit and the candidate checksum, downloads only the named Linux artifact from that run, and publishes the commit-pinned prerelease `v0.6.5-rc.1` with its checksum. It does not check out or execute artifact contents; it has only Actions read and contents write permissions. Untrusted PRs, unrelated pushes and stale main revisions cannot trigger publication. An existing tag pointing elsewhere or existing release is never overwritten.
 
 ## Before public publication
 
@@ -30,5 +30,7 @@ The separately privileged **CQG publish candidate** workflow is authorized only 
 - Confirm the release candidate scope, license, third-party notices, provenance and security reporting instructions. Review any future stable release explicitly.
 
 ## Change summary
+
+0.6.5: guided first-time setup, local package-evidence verification, qualified VSIX discovery, dedicated-profile preparation, official interactive login and shallow-checkout verification. Native trust and activation remain explicit; no automatic binary acquisition or software updates. The new flow is not yet qualified on a fresh authenticated Linux desktop.
 
 0.6.4: portable source-only Linux installer and deterministic release package, existing deployment interpreter pin reuse, synthetic multi-platform CI. The monitor now reconciles an isolated orphaned quota refresh only after a verified free reader lease and a new valid bound observation. Other security latches remain manual; quota thresholds, override rules and hook semantics are unchanged. The prior 0.6.3 operational evidence is retained in the operations guide.

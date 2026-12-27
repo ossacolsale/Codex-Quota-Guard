@@ -32,6 +32,13 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS)
           python3 -m zipfile -e dist/cqg-*-linux-x86_64.zip "$RUNNER_TEMP/cqg-unpacked"
           bash "$RUNNER_TEMP/cqg-unpacked/install.sh" --plan
+      - name: Preview from a shallow checkout without the pinned ancestor
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "file://$GITHUB_WORKSPACE" "$RUNNER_TEMP/cqg-shallow"
+          test "$(git -C "$RUNNER_TEMP/cqg-shallow" rev-parse --is-shallow-repository)" = true
+          bash "$RUNNER_TEMP/cqg-shallow/install.sh" --plan
       - name: Save tested Linux candidate (workflow artifact)
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
